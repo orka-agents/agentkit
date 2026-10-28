@@ -95,6 +95,66 @@ func TestLocatePathInstructionsForms(t *testing.T) {
 	}
 }
 
+func TestLocatePathSpanCoversMultilineValues(t *testing.T) {
+	src := `apiVersion: v1alpha1
+kind: Agent
+instructions: |
+  Be helpful.
+
+  Cite sources.
+description: >-
+  Answers questions
+  about the docs.
+model:
+  name: "gpt
+    mini"
+  baseURL: https://example.com/
+    v1
+expose:
+  openai: true
+`
+	cases := []struct {
+		name               string
+		path               string
+		startLine, endLine int
+		endColumn          int
+	}{
+		{"literal block", "$.instructions", 3, 6, 16},
+		{"folded block", "$.description", 7, 9, 18},
+		{"multiline double-quoted", "$.model.name", 11, 12, 10},
+		{"multiline plain", "$.model.baseURL", 13, 14, 7},
+		{"mapping holding multiline values", "$.model", 10, 14, 7},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			span := locateIn(t, src, tc.path)
+			if span.StartLine != tc.startLine || span.EndLine != tc.endLine || span.EndColumn != tc.endColumn {
+				t.Fatalf("%s span = %d-%d:%d, want %d-%d:%d", tc.path,
+					span.StartLine, span.EndLine, span.EndColumn, tc.startLine, tc.endLine, tc.endColumn)
+			}
+		})
+	}
+}
+
+func TestLocatePathExplicitKeys(t *testing.T) {
+	src := `apiVersion: v1alpha1
+kind: Agent
+model:
+  ? name
+  : gpt
+expose:
+  ? openai
+  : true
+`
+	if got := locateIn(t, src, "$.model.name").StartLine; got != 4 {
+		t.Fatalf("explicit key: line %d, want 4", got)
+	}
+	span := locateIn(t, src, "$.expose.openai")
+	if span.StartLine != 7 || span.StartColumn != 5 || span.EndLine != 8 {
+		t.Fatalf("explicit key span = %d:%d-%d, want 7:5-8", span.StartLine, span.StartColumn, span.EndLine)
+	}
+}
+
 func TestLocatePathThroughAnchorsAndAliases(t *testing.T) {
 	src := `apiVersion: v1alpha1
 kind: Agent

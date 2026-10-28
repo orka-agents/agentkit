@@ -7,6 +7,7 @@ import (
 
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
+	"github.com/goccy/go-yaml/token"
 )
 
 // Problem is one finding reported by Validate. Path is a YAML path such as
@@ -199,12 +200,12 @@ func childNode(node ast.Node, seg pathSegment) (value ast.Node, at ast.Node) {
 		}
 		for _, mv := range n.Values {
 			if mappingKey(mv) == seg.key {
-				return mv.Value, mv.Key
+				return mv.Value, keyNode(mv)
 			}
 		}
 	case *ast.MappingValueNode:
 		if !seg.isIndex && mappingKey(n) == seg.key {
-			return n.Value, n.Key
+			return n.Value, keyNode(n)
 		}
 	case *ast.SequenceNode:
 		if seg.isIndex && seg.index < len(n.Values) {
@@ -216,10 +217,23 @@ func childNode(node ast.Node, seg pathSegment) (value ast.Node, at ast.Node) {
 }
 
 func mappingKey(mv *ast.MappingValueNode) string {
-	if mv == nil || mv.Key == nil || mv.Key.GetToken() == nil {
+	key := keyNode(mv)
+	if key == nil || key.GetToken() == nil {
 		return ""
 	}
-	return mv.Key.GetToken().Value
+	return key.GetToken().Value
+}
+
+// keyNode returns the key of mv, looking through the `?` of an explicit key
+// (`? port`) to the key it introduces.
+func keyNode(mv *ast.MappingValueNode) ast.Node {
+	if mv == nil || mv.Key == nil {
+		return nil
+	}
+	if explicit, ok := mv.Key.(*ast.MappingKeyNode); ok && explicit.Value != nil {
+		return explicit.Value
+	}
+	return mv.Key
 }
 
 // unwrapNode looks through anchors and tags to the node they decorate.
@@ -268,11 +282,37 @@ func (v *endVisitor) Visit(n ast.Node) ast.Visitor {
 	if tok == nil || tok.Position == nil {
 		return v
 	}
-	line := tok.Position.Line
-	endColumn := tok.Position.Column + len(tok.Value)
+	if lit, ok := n.(*ast.LiteralNode); ok {
+		// The content of a `|` or `>` block starts on the line after the
+		// indicator; its own token position is not reliable, so measure the
+		// content's source text from the indicator's line instead.
+		if lit.Value != nil && lit.Value.GetToken() != nil {
+			if content := strings.TrimRight(lit.Value.GetToken().Origin, " \t\r\n"); content != "" {
+				last := content[strings.LastIndexByte(content, '\n')+1:]
+				v.extend(tok.Position.Line+strings.Count(content, "\n")+1, len(last)+1)
+			}
+		}
+		v.extend(tok.Position.Line, tok.Position.Column+len(tok.Value))
+		return nil
+	}
+	v.extend(tokenEnd(tok))
+	return v
+}
+
+func (v *endVisitor) extend(line, endColumn int) {
 	if line > v.span.EndLine || (line == v.span.EndLine && endColumn > v.span.EndColumn) {
 		v.span.EndLine = line
 		v.span.EndColumn = endColumn
 	}
-	return v
+}
+
+// tokenEnd returns the line and column just past tok. A quoted or plain
+// scalar can continue over several lines; its Value is folded onto one, so
+// the end is measured from the source text instead.
+func tokenEnd(tok *token.Token) (line, endColumn int) {
+	text := strings.Trim(tok.Origin, " \t\r\n")
+	if i := strings.LastIndexByte(text, '\n'); i >= 0 {
+		return tok.Position.Line + strings.Count(text, "\n"), len(text) - i
+	}
+	return tok.Position.Line, tok.Position.Column + len(tok.Value)
 }
