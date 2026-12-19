@@ -289,7 +289,7 @@ func validateBrokeredTools(at func(string) func(string, ...any), tools []Brokere
 		default:
 			field(".brokeredClass")("%s.brokeredClass %q is not supported (expected read, write, or coordination)", path, tool.BrokeredClass)
 		}
-		validateBrokeredToolParameters(field(".parameters"), path+".parameters", tool.Parameters)
+		validateBrokeredToolParameters(at, schemaPath{text: path + ".parameters", yaml: "$." + path + ".parameters"}, tool.Parameters)
 		if tool.SchemaDigest != "" {
 			if !isSchemaDigest(tool.SchemaDigest) {
 				field(".schemaDigest")("%s.schemaDigest must be sha256:<64 lowercase hex>", path)
@@ -302,35 +302,51 @@ func validateBrokeredTools(at func(string) func(string, ...any), tools []Brokere
 	}
 }
 
-func validateBrokeredToolParameters(add func(string, ...any), path string, parameters map[string]any) {
+// schemaPath names a node inside a brokered tool schema twice: as text for
+// error messages and as a YAML path, so each problem is located at the field
+// it describes rather than at the schema root.
+type schemaPath struct {
+	text string
+	yaml string
+}
+
+func (p schemaPath) key(name string) schemaPath {
+	return schemaPath{text: p.text + "." + name, yaml: yamlPathKey(p.yaml, name)}
+}
+
+func (p schemaPath) index(i int) schemaPath {
+	return schemaPath{text: fmt.Sprintf("%s[%d]", p.text, i), yaml: fmt.Sprintf("%s[%d]", p.yaml, i)}
+}
+
+func validateBrokeredToolParameters(at func(string) func(string, ...any), path schemaPath, parameters map[string]any) {
 	if parameters == nil {
-		add("%s must be a JSON Schema object", path)
+		at(path.yaml)("%s must be a JSON Schema object", path.text)
 		return
 	}
 	if _, err := json.Marshal(parameters); err != nil {
-		add("%s must be JSON serializable: %v", path, err)
+		at(path.yaml)("%s must be JSON serializable: %v", path.text, err)
 		return
 	}
 	normalized, ok := normalizeJSONContainers(parameters).(map[string]any)
 	if !ok {
-		add("%s must be a JSON Schema object", path)
+		at(path.yaml)("%s must be a JSON Schema object", path.text)
 		return
 	}
 	canonical, err := canonicalJSON(normalized)
 	if err != nil {
-		add("%s must be JSON serializable: %v", path, err)
+		at(path.yaml)("%s must be JSON serializable: %v", path.text, err)
 		return
 	}
 	if len(canonical) > 64*1024 {
-		add("%s schema is too large", path)
+		at(path.yaml)("%s schema is too large", path.text)
 	}
 	schema := normalized
-	validateJSONSchemaSubset(add, path, schema)
+	validateJSONSchemaSubset(at, path, schema)
 	if typ, _ := schema[jsonSchemaTypeKey].(string); typ != jsonSchemaTypeObject {
-		add("%s must set type: object", path)
+		at(path.yaml)("%s must set type: object", path.text)
 	}
-	rejectUnsafeBrokeredSchemaKeys(add, path, schema)
-	validateBrokeredSchemaValueConstraints(add, path, schema)
+	rejectUnsafeBrokeredSchemaKeys(at, path, schema)
+	validateBrokeredSchemaValueConstraints(at, path, schema)
 }
 
 func normalizeJSONContainers(value any) any {
@@ -405,51 +421,51 @@ func hasAnySchemaKey(schema map[string]any, keys ...string) bool {
 	return false
 }
 
-func validateJSONSchemaSubset(add func(string, ...any), path string, schema map[string]any) {
+func validateJSONSchemaSubset(at func(string) func(string, ...any), path schemaPath, schema map[string]any) {
 	for _, key := range []string{"allOf", "anyOf", "oneOf", "not", "$ref", "if", "then", "else", "contains", "minContains", "maxContains", "propertyNames", "dependentSchemas", "patternProperties", "unevaluatedProperties", "unevaluatedItems", "prefixItems", "uniqueItems"} {
 		if _, ok := schema[key]; ok {
-			add("%s.%s is not supported for deterministic brokered tool schemas", path, key)
+			at(path.key(key).yaml)("%s.%s is not supported for deterministic brokered tool schemas", path.text, key)
 		}
 	}
 	if value, ok := schema[jsonSchemaTypeKey]; ok {
-		validateJSONSchemaType(add, path, value)
+		validateJSONSchemaType(at, path, value)
 	}
 	if properties, ok := schema["properties"]; ok {
 		props, ok := properties.(map[string]any)
 		if !ok {
-			add("%s.properties must be an object", path)
+			at(path.key("properties").yaml)("%s.properties must be an object", path.text)
 		} else {
 			for name, child := range props {
 				childSchema, ok := child.(map[string]any)
 				if !ok {
-					add("%s.properties.%s must be a JSON Schema object", path, name)
+					at(path.key("properties").key(name).yaml)("%s.properties.%s must be a JSON Schema object", path.text, name)
 					continue
 				}
-				validateJSONSchemaSubset(add, path+".properties."+name, childSchema)
+				validateJSONSchemaSubset(at, path.key("properties").key(name), childSchema)
 			}
 		}
 	}
 	if items, ok := schema["items"]; ok {
 		switch typed := items.(type) {
 		case map[string]any:
-			validateJSONSchemaSubset(add, path+".items", typed)
+			validateJSONSchemaSubset(at, path.key("items"), typed)
 		case []any:
-			add("%s.items array form is not supported for brokered tool schemas", path)
+			at(path.key("items").yaml)("%s.items array form is not supported for brokered tool schemas", path.text)
 		default:
-			add("%s.items must be an object", path)
+			at(path.key("items").yaml)("%s.items must be an object", path.text)
 		}
 	}
 	if required, ok := schema[jsonSchemaRequiredKey]; ok && !isStringArray(required) {
-		add("%s.required must be a string array", path)
+		at(path.key("required").yaml)("%s.required must be a string array", path.text)
 	}
 	if dependentRequired, ok := schema[jsonSchemaDependentRequiredKey]; ok {
 		values, ok := dependentRequired.(map[string]any)
 		if !ok {
-			add("%s.dependentRequired must be an object", path)
+			at(path.key("dependentRequired").yaml)("%s.dependentRequired must be an object", path.text)
 		} else {
 			for name, value := range values {
 				if !isStringArray(value) {
-					add("%s.dependentRequired.%s must be a string array", path, name)
+					at(path.key("dependentRequired").key(name).yaml)("%s.dependentRequired.%s must be a string array", path.text, name)
 				}
 			}
 		}
@@ -457,40 +473,40 @@ func validateJSONSchemaSubset(add func(string, ...any), path string, schema map[
 	if enumValue, ok := schema[jsonSchemaEnumKey]; ok {
 		items, ok := enumValue.([]any)
 		if !ok {
-			add("%s.enum must be an array", path)
+			at(path.key("enum").yaml)("%s.enum must be an array", path.text)
 		} else if len(items) == 0 {
-			add("%s.enum must contain at least one value", path)
+			at(path.key("enum").yaml)("%s.enum must contain at least one value", path.text)
 		}
 	}
 	if _, ok := schema["pattern"]; ok {
-		add("%s.pattern is not supported for deterministic brokered tool schemas", path)
+		at(path.key("pattern").yaml)("%s.pattern is not supported for deterministic brokered tool schemas", path.text)
 	}
 	if additional, ok := schema["additionalProperties"]; ok {
 		switch typed := additional.(type) {
 		case bool:
 		case map[string]any:
-			validateJSONSchemaSubset(add, path+".additionalProperties", typed)
+			validateJSONSchemaSubset(at, path.key("additionalProperties"), typed)
 		default:
-			add("%s.additionalProperties must be a boolean or object", path)
+			at(path.key("additionalProperties").yaml)("%s.additionalProperties must be a boolean or object", path.text)
 		}
 	}
 	if hasAnySchemaKey(schema, jsonSchemaEnumKey, "const", "default") && hasAnySchemaKey(schema, jsonSchemaMinimumKey, "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "pattern") {
-		add("%s combines enum/const/default with constraints unsupported by deterministic brokered synthesis", path)
+		at(path.yaml)("%s combines enum/const/default with constraints unsupported by deterministic brokered synthesis", path.text)
 	}
 	if _, ok := schema["multipleOf"]; ok {
-		add("%s.multipleOf is not supported for deterministic brokered tool schemas", path)
+		at(path.key("multipleOf").yaml)("%s.multipleOf is not supported for deterministic brokered tool schemas", path.text)
 	}
 	for _, key := range []string{jsonSchemaMinimumKey, jsonSchemaMaximumKey, "exclusiveMinimum", "exclusiveMaximum"} {
 		if value, ok := schema[key]; ok {
 			if !isFiniteJSONNumber(value) {
-				add("%s.%s must be a number", path, key)
+				at(path.key(key).yaml)("%s.%s must be a number", path.text, key)
 			}
 		}
 	}
 	for _, key := range []string{"minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties"} {
 		if value, ok := schema[key]; ok {
 			if !isNonNegativeJSONInteger(value) {
-				add("%s.%s must be a non-negative integer", path, key)
+				at(path.key(key).yaml)("%s.%s must be a non-negative integer", path.text, key)
 			}
 		}
 	}
@@ -564,7 +580,7 @@ func jsonNumberIsRepresentable(value json.Number, number *big.Rat) bool {
 	return ok && roundTrip.Cmp(number) == 0
 }
 
-func validateJSONSchemaType(add func(string, ...any), path string, value any) {
+func validateJSONSchemaType(at func(string) func(string, ...any), path schemaPath, value any) {
 	if value == nil {
 		return
 	}
@@ -579,47 +595,47 @@ func validateJSONSchemaType(add func(string, ...any), path string, value any) {
 	switch typed := value.(type) {
 	case string:
 		if !valid(typed) {
-			add("%s.type %q is not supported", path, typed)
+			at(path.key("type").yaml)("%s.type %q is not supported", path.text, typed)
 		}
 	case []any:
 		if len(typed) == 0 {
-			add("%s.type must not be empty", path)
+			at(path.key("type").yaml)("%s.type must not be empty", path.text)
 		}
 		for _, item := range typed {
 			text, ok := item.(string)
 			if !ok {
-				add("%s.type must contain only strings", path)
+				at(path.key("type").yaml)("%s.type must contain only strings", path.text)
 				continue
 			}
 			if !valid(text) {
-				add("%s.type %q is not supported", path, text)
+				at(path.key("type").yaml)("%s.type %q is not supported", path.text, text)
 			}
 		}
 	default:
-		add("%s.type must be a string or string array", path)
+		at(path.key("type").yaml)("%s.type must be a string or string array", path.text)
 	}
 }
 
-func validateBrokeredSchemaValueConstraints(add func(string, ...any), path string, value any) {
+func validateBrokeredSchemaValueConstraints(at func(string) func(string, ...any), path schemaPath, value any) {
 	schema, ok := value.(map[string]any)
 	if !ok {
 		return
 	}
-	types, ok := brokeredSchemaTypes(add, path, schema)
+	types, ok := brokeredSchemaTypes(at, path, schema)
 	if ok && len(types) > 0 {
 		for _, keyword := range []string{"const", jsonSchemaDefaultKey} {
 			if child, exists := schema[keyword]; exists && !matchesAnySchemaType(child, types) {
-				add("%s.%s must match the declared JSON Schema type", path, keyword)
+				at(path.key(keyword).yaml)("%s.%s must match the declared JSON Schema type", path.text, keyword)
 			}
 		}
 		if enum, exists := schema[jsonSchemaEnumKey]; exists {
 			items, ok := enum.([]any)
 			if !ok {
-				add("%s.enum must be an array", path)
+				at(path.key("enum").yaml)("%s.enum must be an array", path.text)
 			} else {
 				for i, item := range items {
 					if !matchesAnySchemaType(item, types) {
-						add("%s.enum[%d] must match the declared JSON Schema type", path, i)
+						at(path.key("enum").index(i).yaml)("%s.enum[%d] must match the declared JSON Schema type", path.text, i)
 					}
 				}
 			}
@@ -628,25 +644,25 @@ func validateBrokeredSchemaValueConstraints(add func(string, ...any), path strin
 	if properties, ok := schema["properties"].(map[string]any); ok {
 		for name, child := range properties {
 			if childSchema, ok := child.(map[string]any); ok {
-				validateBrokeredSchemaValueConstraints(add, path+".properties."+name, childSchema)
+				validateBrokeredSchemaValueConstraints(at, path.key("properties").key(name), childSchema)
 			}
 		}
 	}
 	if items, ok := schema["items"].(map[string]any); ok {
-		validateBrokeredSchemaValueConstraints(add, path+".items", items)
+		validateBrokeredSchemaValueConstraints(at, path.key("items"), items)
 	} else if tupleItems, ok := schema["items"].([]any); ok {
 		for i, child := range tupleItems {
 			if childSchema, ok := child.(map[string]any); ok {
-				validateBrokeredSchemaValueConstraints(add, fmt.Sprintf("%s.items[%d]", path, i), childSchema)
+				validateBrokeredSchemaValueConstraints(at, path.key("items").index(i), childSchema)
 			}
 		}
 	}
 	if additional, ok := schema["additionalProperties"].(map[string]any); ok {
-		validateBrokeredSchemaValueConstraints(add, path+".additionalProperties", additional)
+		validateBrokeredSchemaValueConstraints(at, path.key("additionalProperties"), additional)
 	}
 }
 
-func brokeredSchemaTypes(add func(string, ...any), path string, schema map[string]any) ([]string, bool) {
+func brokeredSchemaTypes(at func(string) func(string, ...any), path schemaPath, schema map[string]any) ([]string, bool) {
 	raw, exists := schema[jsonSchemaTypeKey]
 	if !exists {
 		return nil, true
@@ -654,7 +670,7 @@ func brokeredSchemaTypes(add func(string, ...any), path string, schema map[strin
 	switch typed := raw.(type) {
 	case string:
 		if !isSupportedBrokeredSchemaType(typed) {
-			add("%s.type %q is not supported", path, typed)
+			at(path.key("type").yaml)("%s.type %q is not supported", path.text, typed)
 			return nil, false
 		}
 		return []string{typed}, true
@@ -663,14 +679,14 @@ func brokeredSchemaTypes(add func(string, ...any), path string, schema map[strin
 		for _, item := range typed {
 			name, ok := item.(string)
 			if !ok || !isSupportedBrokeredSchemaType(name) {
-				add("%s.type must be a string or string array", path)
+				at(path.key("type").yaml)("%s.type must be a string or string array", path.text)
 				return nil, false
 			}
 			out = append(out, name)
 		}
 		return out, true
 	default:
-		add("%s.type must be a string or string array", path)
+		at(path.key("type").yaml)("%s.type must be a string or string array", path.text)
 		return nil, false
 	}
 }
@@ -756,55 +772,55 @@ func isStringArray(value any) bool {
 	}
 }
 
-func rejectUnsafeBrokeredSchemaKeys(add func(string, ...any), path string, value any) {
+func rejectUnsafeBrokeredSchemaKeys(at func(string) func(string, ...any), path schemaPath, value any) {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, child := range typed {
-			childPath := path + "." + key
+			childPath := path.key(key)
 			if isUnsafeBrokeredKey(key) {
-				add("%s is not safe for brokered tool schemas", childPath)
+				at(childPath.yaml)("%s is not safe for brokered tool schemas", childPath.text)
 			}
 			if key == jsonSchemaRequiredKey || key == jsonSchemaDependentRequiredKey {
-				rejectUnsafeBrokeredPropertyNameValues(add, childPath, child)
+				rejectUnsafeBrokeredPropertyNameValues(at, childPath, child)
 			}
-			rejectUnsafeBrokeredSchemaKeys(add, childPath, child)
+			rejectUnsafeBrokeredSchemaKeys(at, childPath, child)
 		}
 	case []any:
 		for i, child := range typed {
-			rejectUnsafeBrokeredSchemaKeys(add, fmt.Sprintf("%s[%d]", path, i), child)
+			rejectUnsafeBrokeredSchemaKeys(at, path.index(i), child)
 		}
 	case []map[string]any:
 		for i, child := range typed {
-			rejectUnsafeBrokeredSchemaKeys(add, fmt.Sprintf("%s[%d]", path, i), child)
+			rejectUnsafeBrokeredSchemaKeys(at, path.index(i), child)
 		}
 	case string:
 		if hasUnsafeBrokeredText(typed) {
-			add("%s contains URL or secret-like material", path)
+			at(path.yaml)("%s contains URL or secret-like material", path.text)
 		}
 	}
 }
 
-func rejectUnsafeBrokeredPropertyNameValues(add func(string, ...any), path string, value any) {
+func rejectUnsafeBrokeredPropertyNameValues(at func(string) func(string, ...any), path schemaPath, value any) {
 	switch typed := value.(type) {
 	case string:
 		if isUnsafeBrokeredKey(typed) {
-			add("%s value %q is not safe for brokered tool schemas", path, typed)
+			at(path.yaml)("%s value %q is not safe for brokered tool schemas", path.text, typed)
 		}
 	case []any:
 		for i, child := range typed {
-			rejectUnsafeBrokeredPropertyNameValues(add, fmt.Sprintf("%s[%d]", path, i), child)
+			rejectUnsafeBrokeredPropertyNameValues(at, path.index(i), child)
 		}
 	case []string:
 		for i, child := range typed {
-			rejectUnsafeBrokeredPropertyNameValues(add, fmt.Sprintf("%s[%d]", path, i), child)
+			rejectUnsafeBrokeredPropertyNameValues(at, path.index(i), child)
 		}
 	case map[string]any:
 		for key, child := range typed {
-			childPath := path + "." + key
+			childPath := path.key(key)
 			if isUnsafeBrokeredKey(key) {
-				add("%s is not safe for brokered tool schemas", childPath)
+				at(childPath.yaml)("%s is not safe for brokered tool schemas", childPath.text)
 			}
-			rejectUnsafeBrokeredPropertyNameValues(add, childPath, child)
+			rejectUnsafeBrokeredPropertyNameValues(at, childPath, child)
 		}
 	}
 }

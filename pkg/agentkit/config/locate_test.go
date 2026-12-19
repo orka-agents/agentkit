@@ -318,6 +318,27 @@ func TestLocateProblemsHelperFields(t *testing.T) {
 			},
 		},
 		{
+			name: "nested brokered tool schema fields",
+			src: `brokeredTools:
+  - name: lookup
+    description: Look up a record
+    brokeredClass: read
+    parameters:
+      type: object
+      properties:
+        query:
+          type: integer
+          default: text
+        "owner's":
+          type: string
+          pattern: "^a"
+`,
+			want: map[string]location{
+				"brokeredTools[0].parameters.properties.query.default":   {"$.brokeredTools[0].parameters.properties.query.default", 10},
+				"brokeredTools[0].parameters.properties.owner's.pattern": {`$.brokeredTools[0].parameters.properties."owner's".pattern`, 13},
+			},
+		},
+		{
 			name: "observability fields",
 			src: `observability:
   otel:
