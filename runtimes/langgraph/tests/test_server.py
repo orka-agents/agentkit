@@ -18,10 +18,6 @@ def test_unsupported_feature_error_codes(make_client):
     with make_client() as c:
         base = {"model": "x", "messages": [{"role": "user", "content": "hi"}]}
 
-        r = c.post("/v1/chat/completions", json={**base, "stream": True})
-        assert r.status_code == 400
-        assert r.json()["error"]["code"] == "stream_unsupported"
-
         r = c.post(
             "/v1/chat/completions",
             json={**base, "tools": [{"type": "function", "function": {"name": "x"}}]},

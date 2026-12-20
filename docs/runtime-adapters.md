@@ -84,7 +84,9 @@ is the prompt-scoped broker created by the Orka supervisor.
 
 Chat Completions request behavior is intentionally narrow:
 
-- `stream: true` returns HTTP 400 with code `stream_unsupported`.
+- `stream: true` returns the answer as `chat.completion.chunk` server-sent
+  events ending with `data: [DONE]`; see
+  [the HTTP contract](agent-abi.md#served-http-contract).
 - non-empty `tools` returns HTTP 400 with code `tools_unsupported`.
 - `tool_choice` values other than missing, empty, `none`, or `auto` return HTTP
   400 with code `tool_choice_unsupported`.

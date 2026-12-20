@@ -721,11 +721,12 @@ def test_real_upstream_errors_are_normalized_without_api_fallback(monkeypatch, m
 
 
 @pytest.mark.parametrize("model_api", ["chat_completions", "responses"])
-def test_chat_serving_protocol_and_stream_guard_are_independent_of_upstream_api(monkeypatch, model_api):
+def test_chat_serving_protocol_and_streaming_are_independent_of_upstream_api(monkeypatch, model_api):
     _select(monkeypatch, model_api)
     requests = []
 
     def handle(request):
+        # A streaming client request still makes a non-streaming upstream call.
         _payload(request, model_api)
         requests.append(request)
         return httpx.Response(200, json=_reply(model_api))
@@ -734,18 +735,19 @@ def test_chat_serving_protocol_and_stream_guard_are_independent_of_upstream_api(
         async with _mock_upstream(monkeypatch, handle):
             with TestClient(create_app(_spec(), agent_factory)) as client:
                 payload = {"model": "test-model", "messages": [{"role": "user", "content": "hello"}]}
-                rejected = client.post("/v1/chat/completions", json={**payload, "stream": True})
-                assert rejected.status_code == 400
-                assert rejected.json()["error"]["code"] == "stream_unsupported"
-                assert not requests
-                return client.post("/v1/chat/completions", json=payload)
+                streamed = client.post("/v1/chat/completions", json={**payload, "stream": True})
+                return streamed, client.post("/v1/chat/completions", json=payload)
 
-    response = asyncio.run(exercise())
+    streamed, response = asyncio.run(exercise())
 
+    assert streamed.status_code == 200
+    assert streamed.headers["content-type"].startswith("text/event-stream")
+    assert '"content":"offline reply"' in streamed.text
+    assert streamed.text.endswith("data: [DONE]\n\n")
     assert response.status_code == 200
     assert response.json()["choices"][0]["message"]["content"] == "offline reply"
     assert response.json()["usage"] == {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
-    assert len(requests) == 1
+    assert len(requests) == 2
 
 
 @pytest.mark.parametrize("phase", [None, "commentary", "final_answer"])

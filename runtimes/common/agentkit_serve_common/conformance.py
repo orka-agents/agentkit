@@ -22,6 +22,7 @@ lock-in import boundary) live in the adapter's own test modules.
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 __all__ = [
@@ -29,7 +30,12 @@ __all__ = [
     "test_models_listing",
     "test_structurally_invalid_request_body_uses_openai_error",
     "test_malformed_json_uses_secret_safe_openai_error",
-    "test_stream_true_rejected",
+    "test_stream_true_streams_completion_chunks",
+    "test_stream_include_usage_sends_usage_chunk",
+    "test_stream_still_rejects_caller_tools",
+    "test_stream_invalid_conversation_uses_json_error",
+    "test_stream_auth_gate_enforced",
+    "test_stream_run_failure_uses_json_error",
     "test_caller_tools_rejected",
     "test_caller_tool_choice_required_rejected",
     "test_tool_choice_auto_allowed",
@@ -125,14 +131,117 @@ def test_malformed_json_uses_secret_safe_openai_error(make_client):
         assert secret_marker not in response.text
 
 
-def test_stream_true_rejected(make_client):
+def _sse_events(body: str) -> list[str]:
+    """Split a ``text/event-stream`` body into its ``data:`` payloads."""
+    assert body.endswith("\n\n"), body
+    events = []
+    for block in body.split("\n\n")[:-1]:
+        assert block.startswith("data: "), block
+        events.append(block[len("data: "):])
+    return events
+
+
+def _stream(c, **extra):
+    return c.post(
+        "/v1/chat/completions",
+        json={"model": "x", "messages": [{"role": "user", "content": "summarize"}], "stream": True, **extra},
+    )
+
+
+def test_stream_true_streams_completion_chunks(make_client):
+    with make_client(output="three bullets here") as c:
+        plain = c.post(
+            "/v1/chat/completions",
+            json={"model": "x", "messages": [{"role": "user", "content": "summarize"}]},
+        ).json()
+        r = _stream(c)
+
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert r.headers["cache-control"] == "no-cache"
+    assert r.headers["x-accel-buffering"] == "no"
+
+    events = _sse_events(r.text)
+    assert events[-1] == "[DONE]"
+    chunks = [json.loads(e) for e in events[:-1]]
+    assert len({(ch["id"], ch["created"], ch["model"]) for ch in chunks}) == 1
+    assert all(ch["object"] == "chat.completion.chunk" for ch in chunks)
+    assert all("usage" not in ch for ch in chunks)
+
+    first, last = chunks[0]["choices"][0], chunks[-1]["choices"][0]
+    assert first["delta"] == {"role": "assistant", "content": ""}
+    assert first["finish_reason"] is None
+    assert last["delta"] == {} and last["finish_reason"] == "stop"
+    assert all(ch["choices"][0]["finish_reason"] is None for ch in chunks[:-1])
+
+    text = "".join(ch["choices"][0]["delta"].get("content", "") for ch in chunks)
+    assert text == plain["choices"][0]["message"]["content"] == "three bullets here"
+
+
+def test_stream_include_usage_sends_usage_chunk(make_client):
+    with make_client() as c:
+        plain = c.post(
+            "/v1/chat/completions",
+            json={"model": "x", "messages": [{"role": "user", "content": "summarize"}]},
+        ).json()
+        r = _stream(c, stream_options={"include_usage": True})
+
+    assert r.status_code == 200
+    events = _sse_events(r.text)
+    assert events[-1] == "[DONE]"
+    chunks = [json.loads(e) for e in events[:-1]]
+    usage_chunk = chunks[-1]
+    assert usage_chunk["choices"] == []
+    assert usage_chunk["usage"] == plain["usage"]
+    assert chunks[-2]["choices"][0]["finish_reason"] == "stop"
+    assert all(ch["usage"] is None for ch in chunks[:-1])
+
+
+def test_stream_still_rejects_caller_tools(make_client):
+    with make_client() as c:
+        tools = _stream(c, tools=[{"type": "function", "function": {"name": "x"}}])
+        choice = _stream(c, tool_choice="required")
+
+    assert tools.status_code == 400
+    assert tools.json()["error"]["code"] == "tools_unsupported"
+    assert choice.status_code == 400
+    assert choice.json()["error"]["code"] == "tool_choice_unsupported"
+
+
+def test_stream_invalid_conversation_uses_json_error(make_client):
     with make_client() as c:
         r = c.post(
             "/v1/chat/completions",
-            json={"model": "x", "messages": [{"role": "user", "content": "hi"}], "stream": True},
+            json={"model": "x", "messages": [{"role": "assistant", "content": "hi"}], "stream": True},
         )
-        assert r.status_code == 400
-        assert "stream" in r.json()["error"]["message"].lower()
+
+    assert r.status_code == 400
+    assert r.headers["content-type"].startswith("application/json")
+    assert r.json()["error"]["message"] == "the final message must have role 'user'"
+
+
+def test_stream_auth_gate_enforced(make_client):
+    with make_client(auth_token="secret123") as c:
+        assert _stream(c).status_code == 401
+        assert c.post(
+            "/v1/chat/completions",
+            json={"model": "x", "messages": [{"role": "user", "content": "hi"}], "stream": True},
+            headers={"Authorization": "Bearer secret123"},
+        ).status_code == 200
+
+
+def test_stream_run_failure_uses_json_error(make_failing_client):
+    """A run that fails before any text is sent gets the non-streaming error."""
+    boom = RuntimeError("upstream exploded with sk-private-upstream-value")
+    with make_failing_client(boom) as c:
+        r = _stream(c)
+
+    assert r.status_code == 502
+    assert r.headers["content-type"].startswith("application/json")
+    assert r.json() == {
+        "error": {"message": "agent run failed", "type": "agent_error", "code": "AgentRunFailed"}
+    }
+    assert "sk-private-upstream-value" not in r.text
 
 
 def test_caller_tools_rejected(make_client):

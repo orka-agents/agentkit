@@ -55,6 +55,10 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"https://example.com"}]}'
 ```
 
+Add `"stream": true` to get the answer as `chat.completion.chunk` server-sent
+events ending with `data: [DONE]`, the format OpenAI clients and chat apps expect
+when they stream. Use `curl -N` to print the events as they arrive.
+
 The same container also accepts Responses requests:
 
 ```sh
@@ -162,7 +166,7 @@ Protocol endpoints:
 
 | Protocol | Endpoints | Notes |
 |---|---|---|
-| `openai` | `/healthz`, `/v1/models`, `/v1/chat/completions`, `/v1/responses` | Default, synchronous Chat Completions and stateless text-only Responses on one listener. |
+| `openai` | `/healthz`, `/v1/models`, `/v1/chat/completions`, `/v1/responses` | Default. Chat Completions (streamed with `stream: true`) and stateless text-only Responses on one listener. |
 | `foundry` | `/readiness`, `/invocations`, `/responses` | `/responses` is `foundry-responses-minimal`: synchronous/non-streaming only. |
 | `orka` | `/v1/health`, `/v1/capabilities`, `/v1/turns`, `/v1/turns/{turnID}/events`, `/v1/turns/{turnID}/continue`, `/v1/turns/{turnID}/cancel` | Observed-mode `orka.harness.v1` over HTTP+SSE by default. AgentKit reports frames; Orka enforces policy. Brokered read/write/coordination are feature-gated for conformance. |
 | `acp` | stdin/stdout | ACP protocol v1 child mode for Orka `orka.harness.v2`. It opens no network listener and accepts only the supervisor's loopback provider proxy and prompt-scoped HTTP MCP server. |
@@ -369,7 +373,7 @@ AgentKit files are runtime-neutral. Pick the agent framework with the optional
 runtime: langgraph
 ```
 
-All runtimes read the same built agent config and serve both non-streaming
+All runtimes read the same built agent config and serve both
 OpenAI-compatible client APIs in the default mode. All three also support the
 restricted [agentsessions text profile](docs/agentsessions.md), which rejects
 tools and context providers regardless of the normal runtime's capabilities.

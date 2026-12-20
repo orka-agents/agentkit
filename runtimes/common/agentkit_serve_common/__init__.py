@@ -1,7 +1,7 @@
 """Framework-neutral core shared by AgentKit runtime adapters.
 
 Provides the frozen ``/agent/agent.yaml`` ABI loader (:mod:`config`), the
-non-streaming OpenAI ``/v1`` Chat-Completions facade (:mod:`server`), the
+OpenAI ``/v1`` Chat-Completions facade (:mod:`server`), the
 CLI / network-posture entry point (:mod:`cli`), and the neutral run contract
 (:mod:`runtime`: :class:`RunResult`, :class:`AgentRunError`,
 :class:`RuntimeSession`, :class:`RuntimeFactory`).

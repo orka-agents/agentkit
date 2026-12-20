@@ -482,8 +482,11 @@ def test_responses_upstream_does_not_change_chat_serving_contract(monkeypatch):
             streamed = client.post("/v1/chat/completions", json={
                 "model": "local-model", "messages": [{"role": "user", "content": "hello"}], "stream": True,
             })
-            assert streamed.status_code == 400
-        assert len(requests) == 1 and requests[0]["stream"] is False
+            assert streamed.status_code == 200
+            assert streamed.headers["content-type"].startswith("text/event-stream")
+            assert streamed.text.endswith("data: [DONE]\n\n")
+        # Step 1 streams the finished answer, so both upstream calls stay non-streaming.
+        assert len(requests) == 2 and all(r["stream"] is False for r in requests)
     finally:
         asyncio.run(http.aclose())
 

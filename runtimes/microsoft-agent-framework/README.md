@@ -2,7 +2,7 @@
 
 `runtimes/microsoft-agent-framework` builds the AgentKit runtime adapter backed
 by Microsoft Agent Framework (MAF). It consumes the same `/agent/agent.yaml` ABI
-as the other adapters and serves the same non-streaming OpenAI-compatible
+as the other adapters and serves the same OpenAI-compatible
 `/v1/chat/completions` façade.
 
 Select it from an Agentkitfile with either spelling:

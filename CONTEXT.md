@@ -3,7 +3,7 @@
 AgentKit is a BuildKit gateway frontend plus a set of Python runtime adapter
 images. The frontend turns a strict `kind: Agent` YAML file into an OCI image;
 the runtime adapter reads `/agent/agent.yaml` and serves an OpenAI-compatible
-non-streaming Chat Completions façade. Optional protocol wrappers can expose other
+Chat Completions façade. Optional protocol wrappers can expose other
 container contracts, such as Foundry Hosted Agents, without changing the core
 Agent YAML ABI.
 

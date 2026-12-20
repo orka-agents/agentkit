@@ -141,7 +141,8 @@ HTTP protocol skins over that seam. The same image can be started with
 `AGENTKIT_PROTOCOL=orka` without rebuilding the agent.
 
 - `openai` exposes the standalone OpenAI-compatible `/v1` surface:
-  `/healthz`, `/v1/models`, and non-streaming `/v1/chat/completions`.
+  `/healthz`, `/v1/models`, and `/v1/chat/completions` (with optional
+  `stream: true`).
 - `foundry` exposes `/readiness`, `/invocations`, and the current
   non-streaming, synchronous `/responses` compatibility surface. Its capability
   is named `foundry-responses-minimal` until full Responses lifecycle parity is
