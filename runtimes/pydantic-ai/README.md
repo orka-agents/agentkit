@@ -1,8 +1,8 @@
 # AgentKit pydantic-ai runtime adapter
 
 `runtimes/pydantic-ai` builds the default AgentKit runtime adapter image. It
-loads `/agent/agent.yaml` through `agentkit-serve-common` and serves a
-non-streaming OpenAI-compatible Chat Completions façade backed by a pydantic-ai
+loads `/agent/agent.yaml` through `agentkit-serve-common` and serves an
+OpenAI-compatible Chat Completions façade backed by a pydantic-ai
 `Agent`.
 
 ## Responsibilities

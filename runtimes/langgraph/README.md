@@ -2,7 +2,7 @@
 
 `runtimes/langgraph` builds the AgentKit runtime adapter backed by
 LangChain/LangGraph. It consumes the same `/agent/agent.yaml` ABI as the other
-adapters and serves the same non-streaming OpenAI-compatible surface:
+adapters and serves the same OpenAI-compatible surface:
 
 - `GET /healthz`
 - `GET /v1/models`

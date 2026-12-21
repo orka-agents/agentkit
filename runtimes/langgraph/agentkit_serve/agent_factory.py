@@ -2,7 +2,7 @@
 
 This adapter keeps AgentKit's generic runtime boundary intact: it consumes the
 same frozen ``/agent/agent.yaml`` ABI as the pydantic-ai and MAF adapters and
-serves the same non-streaming OpenAI ``/v1/chat/completions`` façade through
+serves the same OpenAI ``/v1/chat/completions`` façade through
 ``agentkit_serve_common``. LangGraph is used internally via LangChain's
 ``create_agent`` helper; arbitrary user-authored graphs and Foundry
 ``/responses``/``/invocations`` hosting are intentionally out of scope here.

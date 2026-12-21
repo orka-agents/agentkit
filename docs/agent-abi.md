@@ -211,8 +211,9 @@ With `AGENTKIT_PROTOCOL=openai`, the runtime serves:
 
 - `GET /healthz` — liveness.
 - `GET /v1/models` — one-model listing containing `model.name`.
-- `POST /v1/chat/completions` — non-streaming run that returns one
-  `chat.completion` object.
+- `POST /v1/chat/completions` — runs the agent once and returns one
+  `chat.completion` object, or `chat.completion.chunk` server-sent events when
+  the request sets `stream: true`.
 - `POST /v1/responses` runs synchronously with stateless, text-only input and
   returns one completed assistant message with `output_text`, `input_tokens`,
   `output_tokens`, and `total_tokens` usage, and `store: false`.
@@ -258,7 +259,6 @@ does not change the ABI file shape.
 
 `POST /v1/chat/completions` rejects:
 
-- `stream: true`,
 - request-supplied `tools`,
 - request-supplied `tool_choice` values other than missing, empty, `none`, or
   `auto`,
@@ -267,6 +267,23 @@ does not change the ABI file shape.
 
 The Chat response collapses any intermediate framework/tool loop into one
 assistant message with `finish_reason: "stop"`.
+
+With `stream: true`, the same answer is sent as server-sent events
+(`Content-Type: text/event-stream`) in the OpenAI format:
+
+1. a `chat.completion.chunk` whose `delta` is
+   `{"role": "assistant", "content": ""}`;
+2. the answer text in `delta.content`;
+3. a chunk with an empty `delta` and `finish_reason: "stop"`;
+4. only when the request sets `stream_options: {"include_usage": true}`, a chunk
+   with empty `choices` and the `usage` object (the other chunks then carry
+   `usage: null`);
+5. `data: [DONE]`.
+
+All chunks share one `id`, `created`, and `model`. The run finishes before the
+first event is sent, so every rejection and run failure returns the same JSON
+error and HTTP status as a non-streaming request. If the client disconnects
+during the run, the run is cancelled.
 
 `POST /v1/responses` accepts `input` as a string or a non-empty message array
 whose final message is `user`. Array items must be messages with `system`,
